@@ -23,7 +23,7 @@ public enum CleanupError: Error, Equatable, LocalizedError {
         case .invalidAPIKey(let message): "The API key was rejected: \(message)"
         case .rateLimited(let message): "Rate limited: \(message)"
         case .refused: "Claude declined to clean up this transcript."
-        case .timedOut: "Cleanup took too long."
+        case .timedOut: "Claude did not finish in time; your words were kept as spoken."
         case .http(let status, let message): "Claude API error \(status): \(message)"
         case .claudeCode(let message): "Claude Code failed: \(message)"
         case .badResponse(let message): "Unexpected response: \(message)"
