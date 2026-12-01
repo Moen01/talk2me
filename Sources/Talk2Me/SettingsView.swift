@@ -144,7 +144,7 @@ struct SettingsView: View {
             }
             .disabled(settings.backend == .off)
             Stepper(value: $settings.timeoutSeconds, in: 3...60, step: 1) {
-                Text("Give up after \(Int(settings.timeoutSeconds)) s and paste the raw transcript")
+                Text("Give up after \(Int(settings.timeoutSeconds)) s (+1 s per 50 words) and paste the raw transcript")
             }
             TextField("Extra instructions (optional)", text: $settings.extraInstructions, axis: .vertical)
                 .lineLimit(2...5)

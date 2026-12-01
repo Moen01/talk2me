@@ -53,13 +53,12 @@ final class DictationController: ObservableObject {
     private let inserter = TextInserter()
     private var machine = HotkeyStateMachine()
     private var prepared: (localeID: String, locale: Locale, format: AVAudioFormat)? { didSet { changed() } }
-    private var current: (session: DictationSession, started: Task<Error?, Never>)?
+    private var current: (session: DictationSession, started: Task<Error?, Never>,
+                          startedAt: ContinuousClock.Instant)?
     private var cachedAPIKey: String?
 
     /// Audio after the hold key is released, so the last word is not clipped.
     private let releaseTail: Duration = .milliseconds(150)
-    /// Finishing normally takes well under a second, even after a long hands-free dictation.
-    private let transcriptionTimeout: Duration = .seconds(30)
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -175,7 +174,7 @@ final class DictationController: ObservableObject {
         let started = Task<Error?, Never> {
             do { try await session.start(); return nil } catch { return error }
         }
-        current = (session, started)
+        current = (session, started, ContinuousClock().now)
         // Show "Prompt N" in the menu bar while recording into a slot.
         if case .promptSlot(let n) = pendingTarget {
             setSlotCapture(slotIndex: n)
@@ -213,17 +212,23 @@ final class DictationController: ObservableObject {
         pendingTarget = .focusedApp
         setSlotCapture(slotIndex: nil)
         phase = .transcribing
-        Task { await finish(current.session, started: current.started, target: target) }
+        let recordingDuration = ContinuousClock().now - current.startedAt
+        Task {
+            await finish(current.session, started: current.started, target: target,
+                         recordingDuration: recordingDuration)
+        }
     }
 
     private func finish(_ session: DictationSession, started: Task<Error?, Never>,
-                        target: HotkeyStateMachine.RecordingTarget) async {
+                        target: HotkeyStateMachine.RecordingTarget,
+                        recordingDuration: Duration) async {
         try? await Task.sleep(for: releaseTail)
         capture.stop()
 
         // A stuck analyzer would block every later dictation; cancelling it makes finish() return.
+        // The deadline scales with the recording, since a below-realtime analyzer leaves a backlog.
         let watchdog = Task {
-            try await Task.sleep(for: transcriptionTimeout)
+            try await Task.sleep(for: DictationTimeouts.transcription(recordingDuration: recordingDuration))
             await session.cancel()
         }
         defer { watchdog.cancel() }
@@ -275,7 +280,8 @@ final class DictationController: ObservableObject {
                 backend: makeBackend(),
                 model: settings.model,
                 instructions: settings.cleanupInstructions,
-                timeout: .seconds(settings.timeoutSeconds)
+                timeout: DictationTimeouts.cleanup(base: .seconds(settings.timeoutSeconds),
+                                                   transcript: transcript)
             )
             let slot = PromptSlot(text: outcome.text, savedAt: Date())
             settings.promptSlots[n] = slot
@@ -309,7 +315,8 @@ final class DictationController: ObservableObject {
             backend: makeBackend(),
             model: settings.model,
             instructions: settings.cleanupInstructions,
-            timeout: .seconds(settings.timeoutSeconds)
+            timeout: DictationTimeouts.cleanup(base: .seconds(settings.timeoutSeconds),
+                                               transcript: transcript)
         )
 
         phase = .inserting
